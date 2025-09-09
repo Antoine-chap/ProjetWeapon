@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Albion – Prix 24h & 7j (tuiles)</title>
+  <link rel="stylesheet" href="style.css"/>
+  <link rel="preconnect" href="https://render.albiononline.com">
+</head>
+<body>
+
+  <a class="nav-switch" href="profit.html">→ Rentabilité potions</a>
+
+  <div class="top-actions" style="display:flex; gap:8px; align-items:center; margin-bottom:10px;">
+    <button id="loadBtn">Charger</button>
+    <button id="snapshotBtn" style="margin-left:8px;">Snapshot</button>
+    <span class="status" id="statusInfo" style="margin-left:8px; opacity:.85;"></span>
+  </div>
+
+  <div class="filter-section">
+    <div class="filter-title">Filtres Villes</div>
+    <div class="filters" id="cityFilterButtons"></div>
+  </div>
+
+  <div class="filter-section">
+    <div class="filter-title">Filtres Groupes d'items</div>
+    <div class="filters" id="groupFilterButtons"></div>
+  </div>
+
+  <div id="itemsContainer"></div>
+
+  <!-- Désactive toutes les limites d'appels API sur index -->
+  <script>window.__API_DISABLE_LIMIT__ = true;</script>
+
+  <!-- Modèle + UI (fichiers existants dans ton projet) -->
+  <script src="model.js"></script>
+  <script src="ui.js"></script>
+
+  <script>
+    // --- Initialisation page index (API live) ---
+    const _model = new AlbionModel({ useSnapshot: false }); // index = API live
+    window.model = _model;
+    initIndexUI(_model);
+
+    const status = document.getElementById('statusInfo');
+
+    window.addEventListener('albion:model:loaded', () => {
+      const data = _model.getData();
+      const groups = Object.entries(data).map(([g,a])=>`${g}: ${a.length}`).join(' | ');
+      status.textContent = 'Chargé → ' + groups;
+    });
+
+    document.getElementById('loadBtn').addEventListener('click', ()=>_model.load());
+    _model.load();
+  </script>
+
+  <!-- Bouton Snapshot : throttle + retry + fallback /stats/prices (inclut les rares) -->
+  <script>
+    // Utils
+    const sleep = (ms)=> new Promise(r=>setTimeout(r, ms));
+
+    async function fetchHistorySafe(model, id, citiesCsv, tries=3, delay=900) {
+      for (let t=0; t<tries; t++){
+        try {
+          return await model.fetchAvgData(id, citiesCsv.split(','));
+        } catch(e){
+          const msg = String(e && e.message || '');
+          if (msg.includes('HTTP 429') && t < tries-1) {
+            await sleep(delay * (t+1)); // backoff
+            continue;
+          }
+          throw e;
+        }
+      }
+    }
+
+    async function fetchPricesFallback(id, citiesArr){
+      const url = `https://europe.albion-online-data.com/api/v2/stats/prices/${id}.json?qualities=1&locations=${citiesArr.join(',')}`;
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`prices HTTP ${res.status} for ${id}`);
+      const arr = await res.json(); // [{ city, sell_price_min, ... }]
+      const out = {};
+      for (const r of arr){
+        const city = r.city || r.location;
+        const p = Number(r.sell_price_min) || 0;
+        if (city && p > 0){
+          out[city] = { avg24h:p, vol24:0, avg7d:p, vol7d:0 };
+        }
+      }
+      return out;
+    }
+
+    async function buildSnapshotItems(model){
+      const allCities = model.getCities();
+      const citiesCsv = allCities.join(',');
+
+      // IDs à couvrir : groupes + potions + ingrédients (y compris rares)
+      const ids = new Set();
+      Object.values(model.getGroups()).forEach(arr => arr.forEach(id => ids.add(id)));
+      if (typeof window.getAllRecipeIds === 'function') window.getAllRecipeIds().forEach(id => ids.add(id));
+      if (typeof window.getAllRecipeIngredientIds === 'function') window.getAllRecipeIngredientIds().forEach(id => ids.add(id));
+
+      const idList = Array.from(ids);
+      const items = {};
+
+      // Limite de concurrence : 4 workers
+      const CONCURRENCY = 4;
+      let idx = 0;
+
+      async function worker(){
+        while (idx < idList.length){
+          const myIndex = idx++;
+          const id = idList[myIndex];
+          try {
+            // 1) Historique (avec retry/backoff)
+            let historyMap = {};
+            try {
+              historyMap = await fetchHistorySafe(model, id, citiesCsv, 3, 900);
+            } catch(e){
+              console.warn('[snapshot] history fail for', id, e.message || e);
+            }
+
+            // 2) Villes encore vides → fallback /prices
+            const need = [];
+            for (const c of allCities){
+              const v = historyMap[c];
+              const has24 = v && Number(v.avg24h) > 0;
+              const has7  = v && Number(v.avg7d)  > 0;
+              if (!has24 && !has7) need.push(c);
+            }
+            if (need.length){
+              try {
+                const pricesMap = await fetchPricesFallback(id, need);
+                for (const c of need){
+                  if (pricesMap[c]) historyMap[c] = pricesMap[c];
+                }
+              } catch(e){
+                console.warn('[snapshot] prices fallback fail for', id, e.message || e);
+              }
+            }
+
+            // 3) Écriture si au moins une ville non nulle
+            const byCity = {};
+            let any = false;
+            for (const c of allCities){
+              const v = historyMap[c];
+              if (v && (v.avg24h>0 || v.avg7d>0 || v.vol24>0 || v.vol7d>0)){
+                byCity[c] = {
+                  avg24h: Number(v.avg24h)||0,
+                  vol24 : Number(v.vol24)||0,
+                  avg7d : Number(v.avg7d)||0,
+                  vol7d : Number(v.vol7d)||0
+                };
+                any = true;
+              }
+            }
+            if (any) items[id] = byCity;
+            else console.warn('[snapshot] no data for', id);
+          } catch(e){
+            console.warn('[snapshot] fetch fail for', id, e.message || e);
+          }
+        }
+      }
+
+      const workers = Array.from({length: CONCURRENCY}, worker);
+      await Promise.all(workers);
+
+      return items;
+    }
+
+    document.getElementById('snapshotBtn').addEventListener('click', async () => {
+      const btn = document.getElementById('snapshotBtn');
+      const prevTxt = btn.textContent;
+      btn.disabled = true; btn.textContent = 'Snapshot…';
+
+      try {
+        const items = await buildSnapshotItems(window.model);
+        const snapshot = {
+          meta: { generated_at: new Date().toISOString(), source: "index.html – ALL CITIES (history+prices fallback, throttled)" },
+          items
+        };
+        const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'snapshot.json';
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+        console.log('[snapshot] exporté:', Object.keys(items).length, 'items');
+        status.textContent = `Snapshot exporté : ${Object.keys(items).length} items`;
+      } catch (e){
+        console.error('[snapshot] échec', e);
+        alert('Snapshot échoué : ' + (e && e.message ? e.message : e));
+      } finally {
+        btn.disabled = false; btn.textContent = prevTxt;
+      }
+    });
+  </script>
+</body>
+</html>

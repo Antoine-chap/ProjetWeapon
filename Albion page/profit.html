@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Albion – Rentabilité Potions (Snapshot only)</title>
+  <link rel="stylesheet" href="style.css"/>
+  <link rel="preconnect" href="https://render.albiononline.com">
+</head>
+<body>
+
+<a class="nav-switch" href="index.html">← Prix par ville</a>
+<button id="loadBtn">Charger (snapshot)</button>
+
+<div id="profitContainer"></div>
+
+
+<script id="snapshot-inline-disabled" type="application/json">
+{
+  "meta": { "generated_at": "2025-08-21T00:00:00Z" },
+  "items": {
+    "T4_BURDOCK": { "Brecilien": { "avg24h": 480, "vol24": 1200, "avg7d": 472.3, "vol7d": 8200 } },
+    "T3_ALCHEMY_RARE_EAGLE": { "Brecilien": { "avg24h": 17500, "vol24": 5, "avg7d": 17400, "vol7d": 40 } },
+    "T6_FOXGLOVE": { "Brecilien": { "avg24h": 1400, "vol24": 600, "avg7d": 1380, "vol7d": 3800 } },
+    "T5_TEASEL": { "Brecilien": { "avg24h": 950, "vol24": 800, "avg7d": 930, "vol7d": 5200 } },
+    "T3_EGG": { "Brecilien": { "avg24h": 550, "vol24": 900, "avg7d": 545, "vol7d": 6400 } },
+    "T5_ALCHEMY_RARE_EAGLE": { "Brecilien": { "avg24h": 32000, "vol24": 3, "avg7d": 31800, "vol7d": 22 } },
+    "T8_YARROW": { "Brecilien": { "avg24h": 3100, "vol24": 450, "avg7d": 3050, "vol7d": 3000 } },
+    "T7_MULLEIN": { "Brecilien": { "avg24h": 2200, "vol24": 500, "avg7d": 2180, "vol7d": 3500 } },
+    "T7_ALCOHOL": { "Brecilien": { "avg24h": 1600, "vol24": 350, "avg7d": 1580, "vol7d": 2100 } },
+    "T5_EGG": { "Brecilien": { "avg24h": 1300, "vol24": 280, "avg7d": 1280, "vol7d": 1900 } },
+    "T8_ALCOHOL": { "Brecilien": { "avg24h": 2100, "vol24": 180, "avg7d": 2080, "vol7d": 1200 } },
+    "T7_ALCHEMY_RARE_EAGLE": { "Brecilien": { "avg24h": 52000, "vol24": 2, "avg7d": 51500, "vol7d": 14 } },
+    "T4_POTION_TORNADO": { "Brecilien": { "avg24h": 2100, "vol24": 300, "avg7d": 2080, "vol7d": 1800 } },
+    "T6_POTION_TORNADO": { "Brecilien": { "avg24h": 5200, "vol24": 210, "avg7d": 5150, "vol7d": 1300 } },
+    "T8_POTION_TORNADO": { "Brecilien": { "avg24h": 13400, "vol24": 80, "avg7d": 13300, "vol7d": 520 } }
+  }
+}
+</script>
+
+<script>window.SNAPSHOT_URL = 'snapshot.json';</script>
+<script src="model.js"></script>
+<script src="profit_ui.js"></script>
+<script>
+  const _model = new AlbionModel({ useSnapshot:true }); // profit = snapshot only
+  window.model = _model;
+  initProfitUI(_model);
+	window.addEventListener('albion:model:loaded', () => {
+	  const data = _model.getData();
+	  const count = Object.values(data).reduce((n, arr) => n + arr.length, 0);
+	  console.log('[profit] snapshot chargé – groupes =', Object.keys(data), 'items =', count);
+	});
+	window.addEventListener('albion:model:loaded', () => {
+	  const data = window.model.getData();
+	  const pots = [];
+	  for (const arr of Object.values(data)) {
+		for (const it of arr) if (it.id && it.id.includes('_POTION_')) pots.push(it.id);
+	  }
+	  console.log('[profit] potions dans snapshot:', pots);
+	});
+  document.getElementById('loadBtn').addEventListener('click', ()=>_model.load());
+  _model.load();
+</script>
+
+</body>
+</html>
